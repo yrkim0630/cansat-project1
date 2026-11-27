@@ -7,9 +7,9 @@
   <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/controls/OrbitControls.js"></script>
   <style>
-- { box-sizing: border-box; margin: 0; padding: 0; font-family: 'Consolas', 'Courier New', monospace; }
+    * { box-sizing: border-box; margin: 0; padding: 0; font-family: 'Consolas', 'Courier New', monospace; }
     body { background: #0a0e17; color: #e2e8f0; height: 100vh; display: flex; flex-direction: column; overflow: hidden; }
-    
+
     /* 상단 헤더 바 */
     header {
       background: #111827; border-bottom: 1px solid #1f2937; padding: 8px 16px;
@@ -35,7 +35,7 @@
 
     /* 메인 레이아웃 */
     .main-container { display: flex; flex: 1; height: calc(100vh - 48px); }
-    
+
     /* 좌측 텔레메트리 패널 */
     .left-panel {
       width: 240px; background: #0f172a; border-right: 1px solid #1e293b;
@@ -138,6 +138,8 @@
   </div>
 
   <script>
+    const BAUD_RATE = 115200; // 아두이노 Serial.begin 값과 동일하게 유지 (9600 사용 시 9600으로 변경)
+
     // 1. Three.js 3D 씬 초기화
     const container = document.getElementById('canvas3d');
     const scene = new THREE.Scene();
@@ -151,27 +153,23 @@
     const controls = new THREE.OrbitControls(camera, renderer.domElement);
     controls.enableDamping = true;
 
-    // 그리드 및 좌표축
     const gridHelper = new THREE.GridHelper(30, 30, 0x334155, 0x1e293b);
     scene.add(gridHelper);
     const axesHelper = new THREE.AxesHelper(5);
     scene.add(axesHelper);
 
-    // 캔위성 3D 모델 (원통형 본체 + 상단 안테나 + 방향 표시 날개)
     const cansatGroup = new THREE.Group();
     const bodyGeo = new THREE.CylinderGeometry(1.2, 1.2, 3.2, 24);
     const bodyMat = new THREE.MeshStandardMaterial({ color: 0xf97316, roughness: 0.3, metalness: 0.4 });
     const bodyMesh = new THREE.Mesh(bodyGeo, bodyMat);
     cansatGroup.add(bodyMesh);
 
-    // 전면 방향 표시 마커 (파란색)
     const noseGeo = new THREE.BoxGeometry(0.4, 2.5, 0.6);
     const noseMat = new THREE.MeshStandardMaterial({ color: 0x38bdf8 });
     const noseMesh = new THREE.Mesh(noseGeo, noseMat);
     noseMesh.position.set(0, 0, 1.1);
     cansatGroup.add(noseMesh);
 
-    // 상단 안테나
     const antGeo = new THREE.CylinderGeometry(0.08, 0.08, 1.8, 8);
     const antMat = new THREE.MeshStandardMaterial({ color: 0xe2e8f0 });
     const antMesh = new THREE.Mesh(antGeo, antMat);
@@ -180,14 +178,12 @@
 
     scene.add(cansatGroup);
 
-    // 조명 추가
     const ambLight = new THREE.AmbientLight(0xffffff, 0.7);
     scene.add(ambLight);
     const dirLight = new THREE.DirectionalLight(0xffffff, 0.9);
     dirLight.position.set(10, 20, 15);
     scene.add(dirLight);
 
-    // 무지개 궤적(Trajectory) 저장 변수
     const maxPoints = 600;
     let trailPoints = [];
     let trailColors = [];
@@ -200,34 +196,30 @@
     let baseAlt = null;
     let startTime = Date.now();
     let isSimulating = false;
+    let isSerialConnected = false;
     let simAngle = 0;
 
-    // 데이터 업데이트 및 궤적 그리기 함수
     function updateTelemetry(pitch, roll, yaw, alt) {
       document.getElementById('valPitch').innerText = pitch.toFixed(1);
       document.getElementById('valRoll').innerText = roll.toFixed(1);
       document.getElementById('valYaw').innerText = yaw.toFixed(1);
       document.getElementById('valAlt').innerText = alt.toFixed(1);
 
-      // 3D 모델 회전 적용 (도 -> 라디안)
       cansatGroup.rotation.x = THREE.MathUtils.degToRad(pitch);
       cansatGroup.rotation.z = THREE.MathUtils.degToRad(-roll);
       cansatGroup.rotation.y = THREE.MathUtils.degToRad(yaw);
 
-      // 기울기 방향으로 공간 이동 시뮬레이션 + 고도 반영
       if (baseAlt === null) baseAlt = alt;
       const relAlt = Math.max(0.5, (alt - baseAlt) * 1.5 + 4);
-      
+
       pos.x += Math.sin(THREE.MathUtils.degToRad(roll)) * 0.15;
       pos.z += Math.sin(THREE.MathUtils.degToRad(pitch)) * 0.15;
       pos.y = relAlt;
 
-      // 위치 제한 (화면 밖으로 너무 멀리 가지 않게 클램핑)
       pos.x = Math.max(-14, Math.min(14, pos.x));
       pos.z = Math.max(-14, Math.min(14, pos.z));
       cansatGroup.position.set(pos.x, pos.y, pos.z);
 
-      // 무지개 색상 계산 (HSL)
       const hue = (trailPoints.length % 360) / 360;
       const color = new THREE.Color().setHSL(hue, 1.0, 0.55);
 
@@ -245,7 +237,6 @@
       drawProjections();
     }
 
-    // 우측 2D 3면도 캔버스 그리기
     function drawProjections() {
       draw2DView('canvasTop', p => [p.x, p.z]);
       draw2DView('canvasFront', p => [p.x, -p.y + 8]);
@@ -261,7 +252,6 @@
       const cy = canvas.height / 2;
 
       ctx.clearRect(0, 0, canvas.width, canvas.height);
-      // 십자 기준선
       ctx.strokeStyle = '#1e293b';
       ctx.lineWidth = 1;
       ctx.beginPath();
@@ -289,14 +279,17 @@
         alert('크롬(Chrome) 또는 엣지(Edge) 브라우저를 사용해 주세요!');
         return;
       }
+      const statusEl = document.getElementById('connStatus');
+      const rawEl = document.getElementById('rawSerialText');
       try {
         const port = await navigator.serial.requestPort();
-        await port.open({ baudRate: 115200 });
+        await port.open({ baudRate: BAUD_RATE });
         isSimulating = false;
+        isSerialConnected = true;
 
-        const statusEl = document.getElementById('connStatus');
         statusEl.className = 'badge badge-ok';
-        statusEl.innerText = 'SERIAL CONNECTED (115200 BAUD)';
+        statusEl.innerText = `SERIAL CONNECTED (${BAUD_RATE} BAUD)`;
+        rawEl.innerText = '포트 연결됨. 데이터 수신 대기 중...';
 
         const textDecoder = new TextDecoderStream();
         port.readable.pipeTo(textDecoder.writable);
@@ -313,7 +306,7 @@
           for (const line of lines) {
             const clean = line.trim();
             if (!clean) continue;
-            document.getElementById('rawSerialText').innerText = 'RAW: ' + clean;
+            rawEl.innerText = 'RAW: ' + clean;
             const parts = clean.split(',').map(Number);
             if (parts.length >= 4 && !parts.some(isNaN)) {
               updateTelemetry(parts[0], parts[1], parts[2], parts[3]);
@@ -322,11 +315,19 @@
         }
       } catch (err) {
         console.error(err);
+        isSerialConnected = false;
+        statusEl.className = 'badge badge-warn';
+        statusEl.innerText = 'PORT OPEN FAILED';
+        rawEl.innerText = '포트 오류: ' + err.message + ' (시리얼 모니터 닫고 재시도)';
       }
     });
 
     // 3. 가상 비행 테스트 버튼
     document.getElementById('simBtn').addEventListener('click', () => {
+      if (isSerialConnected) {
+        document.getElementById('rawSerialText').innerText = 'USB 연결 중에는 가상 테스트를 쓰지 않는 것이 좋습니다.';
+        return;
+      }
       isSimulating = !isSimulating;
       const statusEl = document.getElementById('connStatus');
       if (isSimulating) {
@@ -345,14 +346,18 @@
       pos = { x: 0, y: 2, z: 0 };
       baseAlt = null;
       trailGeometry.setFromPoints([]);
+      document.getElementById('valPitch').innerText = '0.0';
+      document.getElementById('valRoll').innerText = '0.0';
+      document.getElementById('valYaw').innerText = '0.0';
+      document.getElementById('valAlt').innerText = '0.0';
+      cansatGroup.rotation.set(0, 0, 0);
+      cansatGroup.position.set(0, 2, 0);
       drawProjections();
     });
 
-    // 메인 애니메이션 루프
     function animate() {
       requestAnimationFrame(animate);
 
-      // 미션 타이머 갱신
       const elapsed = ((Date.now() - startTime) / 1000).toFixed(1);
       document.getElementById('missionTime').innerText = `T+ ${elapsed}s`;
 
@@ -370,7 +375,6 @@
     }
     animate();
 
-    // 창 크기 변경 대응
     window.addEventListener('resize', () => {
       camera.aspect = container.clientWidth / container.clientHeight;
       camera.updateProjectionMatrix();
